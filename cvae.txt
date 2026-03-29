@@ -1,0 +1,642 @@
+#说明：这是cvae初版文件，使用GNN生成数据集训练，而不是仿真数据集（会导致误差积累，得改）。在高通量计算时，cvae生成100个候选设计，再用GNN选出最符合性能要求的设计。误差相当小。
+import torch
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+from pathlib import Path
+import json
+
+
+class StiffenedPanelGenerator:
+    """5×5 Stiffened Panel Generator with 2 Rib Types"""
+
+    def __init__(self):
+        self.grid_size = 5
+        self.num_nodes = 25
+
+        # 定义两种筋条类型
+        self.rib_types = {
+            1: {"name": "Type1", "color": "#FF6B6B"},  # 红色
+            2: {"name": "Type2", "color": "#4ECDC4"}  # 青色
+        }
+
+        # 设计维度: 4方向 × 4位置 × 2种类型
+        self.design_dims = (4, 4, 2)
+
+        # 生成设计
+        self.designs = self._generate_designs_with_types(num_designs=10)
+
+    def _generate_designs_with_types(self, num_designs=100):
+        """生成包含两种类型的随机设计配置"""
+        designs = []
+        design_set = set()
+
+        print(f"Generating {num_designs} unique designs with 2 rib types...")
+
+        # 随机生成
+        attempt_count = 0
+        max_attempts = num_designs * 10
+
+        while len(designs) < num_designs and attempt_count < max_attempts:
+            attempt_count += 1
+
+            # 生成随机设计: 4×4×2张量
+            # 第三维: [type1, type2] 的one-hot编码
+            design = torch.zeros(4, 4, 2)
+
+            for i in range(4):  # 方向
+                for j in range(4):  # 位置
+                    # 50%概率添加筋条
+                    if torch.rand(1).item() > 0.5:
+                        # 随机选择类型1或2
+                        rib_type = torch.randint(1, 3, (1,)).item()  # 1或2
+                        if rib_type == 1:
+                            design[i, j, 0] = 1
+                        else:
+                            design[i, j, 1] = 1
+
+            # 转换为字符串
+            design_str = ''.join(str(int(x)) for x in design.flatten())
+
+            # 检查是否重复
+            if design_str not in design_set:
+                design_set.add(design_str)
+                designs.append((f"D{len(designs):04d}", design))
+
+        if len(designs) < num_designs:
+            print(f"Warning: Only generated {len(designs)} unique designs after {attempt_count} attempts")
+
+        print(f"Successfully generated {len(designs)} unique designs")
+        return designs
+
+    def _get_rib_connections_with_types(self, design_tensor):
+        """获取筋条连接关系和类型"""
+        connections = []
+        grid = self.grid_size
+
+        # === HORIZONTAL RIBS ===
+        for row_idx in range(4):
+            # 检查该位置是否有筋条
+            rib_exists = design_tensor[0, row_idx].sum().item() > 0
+            if rib_exists:
+                # 获取类型
+                if design_tensor[0, row_idx, 0] == 1:
+                    rib_type = 1  # Type1
+                else:
+                    rib_type = 2  # Type2
+
+                start_node = row_idx * grid + 0
+                end_node = row_idx * grid + (grid - 1)
+                connections.append(('H', start_node, end_node, row_idx, rib_type))
+
+        # === VERTICAL RIBS ===
+        for col_idx in range(4):
+            rib_exists = design_tensor[1, col_idx].sum().item() > 0
+            if rib_exists:
+                if design_tensor[1, col_idx, 0] == 1:
+                    rib_type = 1
+                else:
+                    rib_type = 2
+
+                start_node = 0 * grid + col_idx
+                end_node = (grid - 1) * grid + col_idx
+                connections.append(('V', start_node, end_node, col_idx, rib_type))
+
+        # === DIAGONAL A RIBS ===
+        diagA_map = {
+            0: [(0, 0, 4, 4)],  # 主对角线
+            1: [(0, 1, 3, 4), (3, 0, 4, 1)],  # 副对角线1
+            2: [(0, 2, 2, 4), (2, 0, 4, 2)],  # 副对角线2
+            3: [(0, 3, 1, 4), (1, 0, 4, 3)],  # 副对角线3
+        }
+
+        for pos_idx in range(4):
+            rib_exists = design_tensor[2, pos_idx].sum().item() > 0
+            if rib_exists:
+                if design_tensor[2, pos_idx, 0] == 1:
+                    rib_type = 1
+                else:
+                    rib_type = 2
+
+                for start_r, start_c, end_r, end_c in diagA_map[pos_idx]:
+                    start_node = start_r * grid + start_c
+                    end_node = end_r * grid + end_c
+                    connections.append(('DA', start_node, end_node, pos_idx, rib_type))
+
+        # === DIAGONAL B RIBS ===
+        diagB_map = {
+            0: [(0, 4, 4, 0)],  # 主反对角线
+            1: [(0, 3, 3, 0), (3, 4, 4, 3)],  # 副反对角线1
+            2: [(0, 2, 2, 0), (2, 4, 4, 2)],  # 副反对角线2
+            3: [(0, 1, 1, 0), (1, 4, 4, 1)],  # 副反对角线3
+        }
+
+        for pos_idx in range(4):
+            rib_exists = design_tensor[3, pos_idx].sum().item() > 0
+            if rib_exists:
+                if design_tensor[3, pos_idx, 0] == 1:
+                    rib_type = 1
+                else:
+                    rib_type = 2
+
+                for start_r, start_c, end_r, end_c in diagB_map[pos_idx]:
+                    start_node = start_r * grid + start_c
+                    end_node = end_r * grid + end_c
+                    connections.append(('DB', start_node, end_node, pos_idx, rib_type))
+
+        return connections
+
+    def design_to_graph(self, design_tensor, design_id=0, design_name=""):
+        """将设计转换为GNN图格式"""
+        # 1. 节点特征
+        node_features = []
+        for r in range(self.grid_size):
+            for c in range(self.grid_size):
+                norm_x = c / (self.grid_size - 1)
+                norm_y = r / (self.grid_size - 1)
+                is_boundary = 1.0 if (r == 0 or r == self.grid_size - 1 or
+                                      c == 0 or c == self.grid_size - 1) else 0.0
+                node_features.append([norm_x, norm_y, is_boundary])
+
+        x = torch.tensor(node_features, dtype=torch.float32)
+
+        # 2. 边数据（包含类型信息）
+        connections = self._get_rib_connections_with_types(design_tensor)
+
+        edge_index_list = []
+        edge_attr_list = []
+
+        for rib_type, src, dst, pos_idx, rib_type_num in connections:
+            edge_index_list.append([src, dst])
+
+            # 边属性：[is_H, is_V, is_DA, is_DB, length, pos_idx, rib_type]
+            attr = [0.0, 0.0, 0.0, 0.0, 1.0, float(pos_idx), float(rib_type_num)]
+
+            if rib_type == 'H':
+                attr[0] = 1.0  # is_H
+                start_x, start_y = node_features[src][0], node_features[src][1]
+                end_x, end_y = node_features[dst][0], node_features[dst][1]
+                attr[4] = abs(end_x - start_x)
+            elif rib_type == 'V':
+                attr[1] = 1.0  # is_V
+                start_x, start_y = node_features[src][0], node_features[src][1]
+                end_x, end_y = node_features[dst][0], node_features[dst][1]
+                attr[4] = abs(end_y - start_y)
+            elif rib_type == 'DA':
+                attr[2] = 1.0  # is_DA
+                attr[4] = np.sqrt(2)
+            elif rib_type == 'DB':
+                attr[3] = 1.0  # is_DB
+                attr[4] = np.sqrt(2)
+
+            edge_attr_list.append(attr)
+
+        # 转换为张量
+        if edge_index_list:
+            edge_index = torch.tensor(edge_index_list, dtype=torch.long).t().contiguous()
+            edge_attr = torch.tensor(edge_attr_list, dtype=torch.float32)
+        else:
+            edge_index = torch.empty((2, 0), dtype=torch.long)
+            edge_attr = torch.empty((0, 7), dtype=torch.float32)  # 7维边属性
+
+        # 统计各类型筋条数量
+        type_counts = {1: 0, 2: 0}
+        for _, _, _, _, rib_type_num in connections:
+            type_counts[rib_type_num] += 1
+
+        return {
+            'x': x,
+            'edge_index': edge_index,
+            'edge_attr': edge_attr,
+            'design_vector': design_tensor.flatten(),
+            'design_id': design_id,
+            'design_name': design_name,
+            'num_nodes': self.num_nodes,
+            'num_edges': len(connections),
+            'type_counts': type_counts,
+            'y': torch.tensor([0.0])  # 占位符
+        }
+
+    def visualize_design(self, design_tensor, design_name, panel_size=1000, save_path=None):
+        """可视化设计 - 用颜色区分类型"""
+        # 节点坐标
+        node_positions = []
+        for r in range(self.grid_size):
+            for c in range(self.grid_size):
+                x = c * panel_size / (self.grid_size - 1)
+                y = r * panel_size / (self.grid_size - 1)
+                node_positions.append((x, y))
+
+        # 设置图形
+        fig, ax = plt.subplots(figsize=(10, 10))
+        ax.set_aspect('equal')
+
+        # 背景和范围
+        ax.set_facecolor('#F8F9FA')
+        margin = panel_size * 0.05
+        ax.set_xlim(-margin, panel_size + margin)
+        ax.set_ylim(-margin, panel_size + margin)
+        ax.invert_yaxis()
+
+        # 绘制方形边界
+        square = Rectangle((0, 0), panel_size, panel_size,
+                           linewidth=2, edgecolor='#6C757D', facecolor='none', alpha=0.5)
+        ax.add_patch(square)
+
+        # 获取连接
+        connections = self._get_rib_connections_with_types(design_tensor)
+
+        # 线宽
+        line_width = panel_size * 0.015
+
+        # 绘制所有筋条（按类型着色）
+        for rib_dir, src, dst, pos_idx, rib_type in connections:
+            src_x, src_y = node_positions[src]
+            dst_x, dst_y = node_positions[dst]
+            color = self.rib_types[rib_type]["color"]
+
+            # 绘制直线
+            ax.plot([src_x, dst_x], [src_y, dst_y],
+                    color=color, linewidth=line_width,
+                    solid_capstyle='round', alpha=0.8,
+                    label=f"Type {rib_type}")
+
+        # 绘制节点
+        node_radius = panel_size * 0.012
+        for i, (x, y) in enumerate(node_positions):
+            r, c = divmod(i, self.grid_size)
+            is_boundary = (r == 0 or r == self.grid_size - 1 or
+                           c == 0 or c == self.grid_size - 1)
+            node_color = '#2C3E50' if is_boundary else '#6C757D'
+
+            ax.add_patch(plt.Circle((x, y), node_radius,
+                                    color=node_color, zorder=10))
+
+            # 显示节点编号
+            ax.text(x, y, str(i), ha='center', va='center',
+                    fontsize=8, color='white', weight='bold')
+
+        # 信息文本
+        type_counts = {1: 0, 2: 0}
+        for _, _, _, _, rib_type in connections:
+            type_counts[rib_type] += 1
+
+        info = f"Design: {design_name}\n"
+        info += f"Type 1 ribs: {type_counts[1]}\n"
+        info += f"Type 2 ribs: {type_counts[2]}\n"
+        info += f"Total ribs: {len(connections)}"
+
+        ax.text(0.02, 0.98, info, transform=ax.transAxes,
+                fontsize=10, va='top',
+                bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+
+        # 创建图例
+        handles, labels = ax.get_legend_handles_labels()
+        by_label = dict(zip(labels, handles))
+        if by_label:
+            ax.legend(by_label.values(), by_label.keys(),
+                      loc='upper right', fontsize=9, framealpha=0.9)
+
+        # 标题
+        ax.set_title(f"Stiffened Panel - 2 Rib Types",
+                     fontsize=14, fontweight='bold', pad=20)
+
+        # 移除坐标轴
+        ax.axis('off')
+        plt.tight_layout()
+
+        if save_path:
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            plt.close()
+
+        return fig, node_positions
+
+    def _design_to_abaqus_json(self, design_tensor, design_id, design_name, panel_size=110.0):
+        """将设计转换为ABAQUS JSON格式 - 包含类型信息"""
+        connections = self._get_rib_connections_with_types(design_tensor)
+        grid = self.grid_size
+
+        # 1. 计算节点实际坐标
+        node_coords_actual = []
+        for r in range(grid):
+            for c in range(grid):
+                x = (c / (grid - 1) - 0.5) * panel_size
+                y = (r / (grid - 1) - 0.5) * panel_size
+                z = 0.0
+                node_coords_actual.append([float(x), float(y), float(z)])
+
+        # 2. 构建ABAQUS数据
+        abaqus_data = {
+            'design_id': design_id,
+            'design_name': design_name,
+            'abaqus_model_name': f'Panel_{design_id:04d}',
+            'panel_size_mm': panel_size,
+            'grid_size': grid,
+            'num_nodes': len(node_coords_actual),
+            'num_edges': len(connections),
+            'node_coordinates': node_coords_actual,
+            'rib_definitions': [],
+            'rib_connections': [],
+            'rib_summary': {
+                'total_ribs': len(connections),
+                'type_1_count': 0,
+                'type_2_count': 0
+            }
+        }
+
+        # 3. 添加筋条详细信息
+        for i, (rib_dir, src, dst, pos_idx, rib_type) in enumerate(connections):
+            # 计算长度
+            length = self._calculate_rib_length(rib_dir, src, dst, panel_size)
+
+            # 筋条定义
+            rib_info = {
+                'rib_id': i,
+                'rib_direction': rib_dir,
+                'start_node': int(src),
+                'end_node': int(dst),
+                'position_index': int(pos_idx),
+                'rib_type': int(rib_type),  # 1或2
+                'length_mm': float(length)
+            }
+            abaqus_data['rib_definitions'].append(rib_info)
+
+            # 连接关系
+            abaqus_data['rib_connections'].append([int(src), int(dst)])
+
+            # 更新统计
+            if rib_type == 1:
+                abaqus_data['rib_summary']['type_1_count'] += 1
+            else:
+                abaqus_data['rib_summary']['type_2_count'] += 1
+
+        # 4. 添加元数据
+        abaqus_data['metadata'] = {
+            'note': 'Generated for ABAQUS automation with 2 rib types.',
+            'rib_types': {
+                1: 'Type 1 (e.g., Material A)',
+                2: 'Type 2 (e.g., Material B)'
+            },
+            'periodic_boundary': True,
+            'node_layout': 'boundary_grid',
+            'corresponding_gnn_file': f'graph_{design_id:04d}.pt'
+        }
+
+        return abaqus_data
+
+    def _calculate_rib_length(self, rib_dir, src, dst, panel_size):
+        """计算筋条的实际长度"""
+        grid = self.grid_size
+
+        src_row = src // grid
+        src_col = src % grid
+        dst_row = dst // grid
+        dst_col = dst % grid
+
+        x_spacing = panel_size / (grid - 1)
+        y_spacing = panel_size / (grid - 1)
+
+        if rib_dir in ['H', 'V']:
+            dx = abs(dst_col - src_col) * x_spacing
+            dy = abs(dst_row - src_row) * y_spacing
+            return float(dx + dy)
+        else:
+            dx = abs(dst_col - src_col) * x_spacing
+            dy = abs(dst_row - src_row) * y_spacing
+            return float(np.sqrt(dx ** 2 + dy ** 2))
+
+    def generate_all(self, output_base='./test_samples'):
+        """生成所有输出"""
+        base = Path(output_base)
+
+        # 1. 生成可视化
+        vis_dir = base / 'visualizations'
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        print("Generating design visualizations...")
+
+        for i, (name, design) in enumerate(self.designs):
+            save_path = vis_dir / f"design_{i:03d}_{name}.png"
+            self.visualize_design(design, name, panel_size=1000, save_path=save_path)
+
+            if i == 0:
+                # 保存第一个设计的详细信息
+                connections = self._get_rib_connections_with_types(design)
+                conn_file = vis_dir / f"connections_example.txt"
+                with open(conn_file, 'w') as f:
+                    f.write(f"Design: {name}\n")
+                    f.write(f"Total ribs: {len(connections)}\n")
+                    f.write(f"Type 1: {sum(1 for c in connections if c[4] == 1)}\n")
+                    f.write(f"Type 2: {sum(1 for c in connections if c[4] == 2)}\n\n")
+                    for conn in connections:
+                        rib_dir, src, dst, pos_idx, rib_type = conn
+                        f.write(f"{rib_dir}: Node {src} -> Node {dst} (type={rib_type})\n")
+
+            if (i + 1) % 10 == 0:
+                print(f"  Generated {i + 1}/{len(self.designs)} visualizations")
+
+        # 2. 生成GNN数据集和ABAQUS JSON
+        data_dir = base / 'gnn_dataset'
+        data_dir.mkdir(parents=True, exist_ok=True)
+
+        abaqus_json_dir = data_dir / 'abaqus_json'
+        abaqus_json_dir.mkdir(parents=True, exist_ok=True)
+
+        print("\nGenerating GNN dataset and ABAQUS JSON files...")
+        all_graphs = []
+
+        for i, (name, design) in enumerate(self.designs):
+            # GNN图数据
+            graph = self.design_to_graph(design, i, name)
+            gnn_file = data_dir / f"graph_{i:04d}.pt"
+            torch.save(graph, gnn_file)
+            all_graphs.append(graph)
+
+            # ABAQUS JSON数据
+            abaqus_data = self._design_to_abaqus_json(design, i, name)
+            json_file = abaqus_json_dir / f"graph_{i:04d}.json"
+            with open(json_file, 'w', encoding='utf-8') as f:
+                json.dump(abaqus_data, f, indent=2, ensure_ascii=False)
+
+            if (i + 1) % 10 == 0:
+                print(f"  Processed {i + 1}/{len(self.designs)} designs")
+
+        # 保存完整数据集
+        torch.save({
+            'graphs': all_graphs,
+            'designs': [(n, d.numpy()) for n, d in self.designs],
+            'grid_size': self.grid_size,
+            'design_dims': self.design_dims,
+            'rib_types': {1: 'Type1', 2: 'Type2'},
+            'node_layout': 'boundary_grid'
+        }, data_dir / "complete_dataset.pt")
+
+        # 创建索引
+        self._create_abaqus_index(abaqus_json_dir)
+
+        print(f"\n✓ Generation Complete!")
+        print(f"  Visualizations: {vis_dir}/")
+        print(f"  GNN Dataset: {data_dir}/")
+        print(f"  ABAQUS JSON: {abaqus_json_dir}/")
+        print(f"\nRib types: 1 (red) and 2 (cyan)")
+
+        return vis_dir, data_dir, abaqus_json_dir
+
+    def _create_abaqus_index(self, json_dir):
+        """创建索引文件"""
+        index_data = []
+        for json_file in sorted(json_dir.glob('graph_*.json')):
+            with open(json_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                index_data.append({
+                    'file': json_file.name,
+                    'design_id': data['design_id'],
+                    'design_name': data['design_name'],
+                    'rib_summary': data['rib_summary'],
+                    'num_edges': data['num_edges'],
+                    'num_nodes': data['num_nodes']
+                })
+
+        index_file = json_dir / '_index.json'
+        with open(index_file, 'w', encoding='utf-8') as f:
+            json.dump(index_data, f, indent=2, ensure_ascii=False)
+        print(f"  Created index file: {index_file}")
+
+    def test_specific_design(self, design_index=0):
+        """测试特定设计"""
+        if design_index >= len(self.designs):
+            design_index = 0
+
+        name, design = self.designs[design_index]
+
+        print(f"\n{'=' * 60}")
+        print(f"Testing Design: {name}")
+        print(f"{'=' * 60}")
+
+        # 获取连接
+        connections = self._get_rib_connections_with_types(design)
+
+        print(f"\n设计配置:")
+        type_counts = {1: 0, 2: 0}
+        for i in range(4):
+            for j in range(4):
+                if design[i, j].sum().item() > 0:
+                    if design[i, j, 0] == 1:
+                        rib_type = 1
+                    else:
+                        rib_type = 2
+                    type_counts[rib_type] += 1
+                    print(f"  方向{i}, 位置{j}: 类型{rib_type}")
+
+        print(f"\n连接总数: {len(connections)}")
+        print(f"类型1筋条: {type_counts[1]}")
+        print(f"类型2筋条: {type_counts[2]}")
+
+        print(f"\n详细连接信息:")
+        for i, (rib_dir, src, dst, pos_idx, rib_type) in enumerate(connections):
+            print(f"  连接{i}: {rib_dir} - 节点{src}->节点{dst}, 类型{rib_type}")
+
+        # 可视化
+        fig, _ = self.visualize_design(design, name)
+        plt.show()
+
+        # 生成图数据
+        graph = self.design_to_graph(design, 0, name)
+        print(f"\n图数据信息:")
+        print(f"  节点数: {graph['num_nodes']}")
+        print(f"  边数: {graph['num_edges']}")
+        print(f"  节点特征形状: {graph['x'].shape}")
+        print(f"  边索引形状: {graph['edge_index'].shape}")
+        print(f"  边属性形状: {graph['edge_attr'].shape}")
+        print(f"  边属性维度说明:")
+        print(f"    [0:is_H, 1:is_V, 2:is_DA, 3:is_DB, 4:length, 5:pos_idx, 6:rib_type]")
+        print(f"\n筋条类型统计:")
+        print(f"    类型1: {graph['type_counts'][1]}条")
+        print(f"    类型2: {graph['type_counts'][2]}条")
+
+        return graph
+
+
+def main():
+    """主函数"""
+    print("=" * 60)
+    print("STIFFENED PANEL GENERATOR - 2 RIB TYPES")
+    print("=" * 60)
+
+    # 创建生成器
+    generator = StiffenedPanelGenerator()
+
+    # 测试一个特定设计
+    print("\nTesting with a specific design...")
+
+    # 创建一个测试设计
+    test_design = torch.zeros(4, 4, 2)
+    # 水平筋条 - 类型1
+    test_design[0, 1, 0] = 1
+    # 垂直筋条 - 类型2
+    test_design[1, 2, 1] = 1
+    # 对角线A - 类型1
+    test_design[2, 0, 0] = 1
+    # 对角线B - 类型2
+    test_design[3, 1, 1] = 1
+
+    fig, _ = generator.visualize_design(test_design, "Test Design - 2 Types")
+    plt.show()
+
+    # 测试随机设计
+    print("\nTesting random design from generated set...")
+    if generator.designs:
+        graph = generator.test_specific_design(0)
+
+    # 生成所有数据
+    print(f"\n{'=' * 60}")
+    print("Generating full dataset with 2 rib types...")
+    print("=" * 60)
+
+    vis_dir, data_dir, abaqus_json_dir = generator.generate_all()
+
+    print(f"\n{'=' * 60}")
+    print("SUMMARY:")
+    print("=" * 60)
+    print("1. 两种筋条类型:")
+    print("   Type 1: 红色 (#FF6B6B)")
+    print("   Type 2: 青色 (#4ECDC4)")
+
+    print("\n2. 设计张量维度: 4×4×2")
+    print("   - 第一维: 方向 (H, V, DA, DB)")
+    print("   - 第二维: 位置 (0-3)")
+    print("   - 第三维: 类型 [type1, type2] 的one-hot编码")
+
+    print("\n3. 边属性新增类型信息:")
+    print("   edge_attr维度: [is_H, is_V, is_DA, is_DB, length, pos_idx, rib_type]")
+    print("   rib_type: 1 或 2")
+
+    print("\n4. ABAQUS JSON包含类型信息:")
+    print("   - rib_type: 1或2")
+    print("   - 可以在ABAQUS中分配不同材料属性")
+
+    print("\n5. 输出文件:")
+    print(f"   - 可视化图片: {vis_dir}/")
+    print(f"   - GNN数据集: {data_dir}/")
+    print(f"   - ABAQUS配置: {abaqus_json_dir}/")
+
+
+if __name__ == "__main__":
+    main()
+
+    # 显示文件生成位置
+    import os
+    from pathlib import Path
+
+    output_dir = Path('./test_samples')
+    if output_dir.exists():
+        print(f"\n{'=' * 60}")
+        print("文件保存位置:")
+        print('=' * 60)
+        print(f"完整路径: {output_dir.absolute()}")
+        print("\n文件结构:")
+        for item in output_dir.rglob('*'):
+            if item.is_file():
+                rel_path = item.relative_to(output_dir)
+                print(f"  {rel_path}")
+    else:
+        print("\noutput目录未创建")

@@ -1,0 +1,263 @@
+{
+  "design_id": 6688,
+  "design_name": "D6688",
+  "abaqus_model_name": "Panel_6688",
+  "panel_size_mm": 110.0,
+  "grid_size": 5,
+  "num_nodes": 25,
+  "num_edges": 8,
+  "node_coordinates": [
+    [
+      -55.0,
+      -55.0,
+      0.0
+    ],
+    [
+      -27.5,
+      -55.0,
+      0.0
+    ],
+    [
+      0.0,
+      -55.0,
+      0.0
+    ],
+    [
+      27.5,
+      -55.0,
+      0.0
+    ],
+    [
+      55.0,
+      -55.0,
+      0.0
+    ],
+    [
+      -55.0,
+      -27.5,
+      0.0
+    ],
+    [
+      -27.5,
+      -27.5,
+      0.0
+    ],
+    [
+      0.0,
+      -27.5,
+      0.0
+    ],
+    [
+      27.5,
+      -27.5,
+      0.0
+    ],
+    [
+      55.0,
+      -27.5,
+      0.0
+    ],
+    [
+      -55.0,
+      0.0,
+      0.0
+    ],
+    [
+      -27.5,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      27.5,
+      0.0,
+      0.0
+    ],
+    [
+      55.0,
+      0.0,
+      0.0
+    ],
+    [
+      -55.0,
+      27.5,
+      0.0
+    ],
+    [
+      -27.5,
+      27.5,
+      0.0
+    ],
+    [
+      0.0,
+      27.5,
+      0.0
+    ],
+    [
+      27.5,
+      27.5,
+      0.0
+    ],
+    [
+      55.0,
+      27.5,
+      0.0
+    ],
+    [
+      -55.0,
+      55.0,
+      0.0
+    ],
+    [
+      -27.5,
+      55.0,
+      0.0
+    ],
+    [
+      0.0,
+      55.0,
+      0.0
+    ],
+    [
+      27.5,
+      55.0,
+      0.0
+    ],
+    [
+      55.0,
+      55.0,
+      0.0
+    ]
+  ],
+  "rib_definitions": [
+    {
+      "rib_id": 0,
+      "rib_direction": "H",
+      "start_node": 0,
+      "end_node": 4,
+      "position_index": 0,
+      "rib_type": 2,
+      "length_mm": 110.0
+    },
+    {
+      "rib_id": 1,
+      "rib_direction": "H",
+      "start_node": 10,
+      "end_node": 14,
+      "position_index": 2,
+      "rib_type": 2,
+      "length_mm": 110.0
+    },
+    {
+      "rib_id": 2,
+      "rib_direction": "V",
+      "start_node": 1,
+      "end_node": 21,
+      "position_index": 1,
+      "rib_type": 2,
+      "length_mm": 110.0
+    },
+    {
+      "rib_id": 3,
+      "rib_direction": "V",
+      "start_node": 2,
+      "end_node": 22,
+      "position_index": 2,
+      "rib_type": 1,
+      "length_mm": 110.0
+    },
+    {
+      "rib_id": 4,
+      "rib_direction": "DA",
+      "start_node": 0,
+      "end_node": 24,
+      "position_index": 0,
+      "rib_type": 1,
+      "length_mm": 155.56349186104046
+    },
+    {
+      "rib_id": 5,
+      "rib_direction": "DB",
+      "start_node": 4,
+      "end_node": 20,
+      "position_index": 0,
+      "rib_type": 1,
+      "length_mm": 155.56349186104046
+    },
+    {
+      "rib_id": 6,
+      "rib_direction": "DB",
+      "start_node": 2,
+      "end_node": 10,
+      "position_index": 2,
+      "rib_type": 1,
+      "length_mm": 77.78174593052023
+    },
+    {
+      "rib_id": 7,
+      "rib_direction": "DB",
+      "start_node": 14,
+      "end_node": 22,
+      "position_index": 2,
+      "rib_type": 1,
+      "length_mm": 77.78174593052023
+    }
+  ],
+  "rib_connections": [
+    [
+      0,
+      4
+    ],
+    [
+      10,
+      14
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      2,
+      22
+    ],
+    [
+      0,
+      24
+    ],
+    [
+      4,
+      20
+    ],
+    [
+      2,
+      10
+    ],
+    [
+      14,
+      22
+    ]
+  ],
+  "rib_summary": {
+    "total_ribs": 8,
+    "type_1_count": 5,
+    "type_2_count": 3
+  },
+  "metadata": {
+    "note": "Generated for ABAQUS automation with 2 rib types.",
+    "rib_types": {
+      "1": "Type 1 (e.g., Material A)",
+      "2": "Type 2 (e.g., Material B)"
+    },
+    "rib_sections": {
+      "1": "2x3 mm",
+      "2": "2x9 mm"
+    },
+    "periodic_boundary": true,
+    "node_layout": "boundary_grid",
+    "corresponding_gnn_file": "graph_6688.pt"
+  }
+}
